@@ -36,6 +36,7 @@ use std::{
 };
 
 const CODEX_ACP_PACKAGE: &str = "@agentclientprotocol/codex-acp";
+const GEMINI_PACKAGE: &str = "@google/gemini-cli";
 const CLAUDE_ACP_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp";
 
 /// How to start an agent that speaks ACP on its stdio.
@@ -54,11 +55,12 @@ impl AgentSpec {
             args: args.iter().map(|a| a.to_string()).collect(),
         }
     }
-    /// Claude Code and Codex, through their ACP adapters.
+    /// Claude Code and Codex, through their ACP adapters, and Gemini CLI, which speaks ACP itself.
     pub fn defaults() -> Vec<Self> {
         vec![
             Self::new("Claude Code", "npx", &["-y", CLAUDE_ACP_PACKAGE]),
             Self::new("Codex", "npx", &["-y", CODEX_ACP_PACKAGE]),
+            Self::new("Gemini", "npx", &["-y", GEMINI_PACKAGE, "--acp"]),
         ]
     }
 
@@ -83,9 +85,17 @@ impl AgentSpec {
             Some(format!("npx -y {CLAUDE_ACP_PACKAGE} --cli auth login"))
         } else if self.uses_codex_adapter() {
             Some("npx -y @openai/codex login".into())
+        } else if self.uses_gemini() {
+            // Its first run asks how to sign in.
+            Some(format!("npx -y {GEMINI_PACKAGE}"))
         } else {
             None
         }
+    }
+
+    pub(crate) fn uses_gemini(&self) -> bool {
+        Path::new(&self.command).file_name() == Some(OsStr::new("gemini"))
+            || self.args.iter().any(|arg| arg == GEMINI_PACKAGE || arg.strip_prefix(GEMINI_PACKAGE).is_some_and(|s| s.starts_with('@')))
     }
 
     /// An agent that needs signing in says only "Authentication required";
@@ -1677,7 +1687,7 @@ mod tests {
 
     #[test]
     fn the_session_prompt_carries_the_thread_rules() {
-        let [claude, codex] = AgentSpec::defaults().try_into().unwrap();
+        let [claude, codex, _gemini] = AgentSpec::defaults().try_into().unwrap();
         let meta = session_meta(&claude).expect("Claude gets a session prompt");
         let prompt = meta["systemPrompt"]["append"].as_str().unwrap();
         assert!(prompt.contains("only when the user asks for a new thread"), "{prompt}");
@@ -1844,7 +1854,7 @@ mod tests {
     /// Drive the stand-in agent through a model switch and a steer during a permission request.
     #[test]
     fn a_signed_out_agent_is_told_apart_with_its_sign_in_command() {
-        let [claude, codex] = AgentSpec::defaults().try_into().unwrap();
+        let [claude, codex, _gemini] = AgentSpec::defaults().try_into().unwrap();
         let refused = || agent_client_protocol::Error::from(ErrorCode::AUTH_REQUIRED);
         let Failure::SignedOut { agent, command } = claude.failure(refused()) else { panic!() };
         assert_eq!((agent.as_str(), command.as_deref()), ("Claude Code", Some("npx -y @agentclientprotocol/claude-agent-acp --cli auth login")));
