@@ -199,6 +199,8 @@ fn open_main_window(cx: &mut App) -> WeakEntity<Workspace> {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitleBar::title_bar_options()),
+                // Draw our own title bar on Linux rather than get a second one from the window manager.
+                window_decorations: if cfg!(target_os = "linux") { Some(gpui::WindowDecorations::Client) } else { None },
                 window_min_size: Some(size(px(980.), px(600.))),
                 ..Default::default()
             },
