@@ -59,6 +59,7 @@ pub enum Glyph {
     Rows,
     Claude,
     OpenAi,
+    Gemini,
     /// Remote devices, on the rail.
     Smartphone,
     /// The commit graph.
@@ -94,7 +95,7 @@ const PREFIX: &str = "app-icons/";
 
 impl Glyph {
     #[cfg(test)]
-    pub const ALL: [Glyph; 66] = [
+    pub const ALL: [Glyph; 67] = [
         Self::Message,
         Self::Compose,
         Self::Branch,
@@ -142,6 +143,7 @@ impl Glyph {
         Self::Rows,
         Self::Claude,
         Self::OpenAi,
+        Self::Gemini,
         Self::Smartphone,
         Self::Graph,
         Self::Tag,
@@ -211,6 +213,7 @@ impl Glyph {
             Self::Rows => "rows-2.svg",
             Self::Claude => "claude.svg",
             Self::OpenAi => "openai.svg",
+            Self::Gemini => "gemini.svg",
             Self::Smartphone => "smartphone.svg",
             Self::Graph => "git-graph.svg",
             Self::Tag => "tag.svg",
@@ -385,6 +388,7 @@ fn file(name: &str) -> Option<&'static [u8]> {
     Some(match name {
         "claude.svg" => include_bytes!("../../../assets/icons/ai_claude.svg"),
         "openai.svg" => include_bytes!("../../../assets/icons/ai_open_ai.svg"),
+        "gemini.svg" => include_bytes!("../../../assets/icons/ai_gemini.svg"),
         _ => return None,
     })
 }
