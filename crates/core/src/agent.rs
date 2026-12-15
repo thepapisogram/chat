@@ -74,9 +74,6 @@ impl AgentSpec {
             if s.contains("codex") || s.contains("openai") {
                 return Some(crate::icons::Glyph::OpenAi);
             }
-            if s.contains("gemini") {
-                return Some(crate::icons::Glyph::Gemini);
-            }
         }
         None
     }
