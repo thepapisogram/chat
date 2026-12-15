@@ -43,10 +43,10 @@ if [ "$(uname -s)" = "Linux" ]; then
   install_dir="${CHAT_INSTALL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/chat}"
   apps_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
   icon_dir="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/512x512/apps"
-  (cd "$repo_root" && cargo build --release --locked)
+  (cd "$repo_root" && cargo build --profile quick --locked)
   mkdir -p "$install_dir" "$apps_dir" "$icon_dir"
   # Replace by rename: a running Chat keeps its old file, so this works while it runs.
-  cp "$repo_root/target/release/chat" "$install_dir/chat.new"
+  cp "$repo_root/target/quick/chat" "$install_dir/chat.new"
   mv -f "$install_dir/chat.new" "$install_dir/chat"
   cp "$repo_root/assets/icon/AppIcon.png" "$icon_dir/chat.png"
   cat > "$apps_dir/chat.desktop" <<DESKTOP

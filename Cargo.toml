@@ -107,6 +107,15 @@ lto = "thin"
 codegen-units = 1
 strip = true
 
+# What the install script builds on Linux: optimized like release, but
+# without LTO or a single codegen unit, and incremental, so rebuilding after a
+# change takes about as long as `cargo run` instead of minutes in one last step.
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+
 # The editor, with hooks the file pane needs (gutter, decorations, inline
 # rows). Patched from 0.5.0; see vendor/gpui-component/PATCHES.md.
 [patch.crates-io]
