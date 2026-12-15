@@ -37,8 +37,34 @@ for arg in "$@"; do
   esac
 done
 
+if [ "$(uname -s)" = "Linux" ]; then
+  # No bundle or signing here: the release binary goes to a data directory,
+  # with a desktop entry and icon so it shows up in the launcher.
+  install_dir="${CHAT_INSTALL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/chat}"
+  apps_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+  icon_dir="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/512x512/apps"
+  (cd "$repo_root" && cargo build --release --locked)
+  mkdir -p "$install_dir" "$apps_dir" "$icon_dir"
+  # Replace by rename: a running Chat keeps its old file, so this works while it runs.
+  cp "$repo_root/target/release/chat" "$install_dir/chat.new"
+  mv -f "$install_dir/chat.new" "$install_dir/chat"
+  cp "$repo_root/assets/icon/AppIcon.png" "$icon_dir/chat.png"
+  cat > "$apps_dir/chat.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Chat
+Exec=$install_dir/chat
+Icon=chat
+Terminal=false
+Categories=Development;
+StartupWMClass=chat
+DESKTOP
+  printf 'Installed %s/chat\n' "$install_dir"
+  exit 0
+fi
+
 if [ "$(uname -s)" != "Darwin" ]; then
-  printf 'Chat can only be installed as an app on macOS.\n' >&2
+  printf 'Chat can only be installed as an app on macOS or Linux.\n' >&2
   exit 1
 fi
 

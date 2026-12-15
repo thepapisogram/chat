@@ -10,20 +10,38 @@ const ORIGINS: &[&str] = &["github.com:blackmann/chat", "github.com/blackmann/ch
 
 /// Whether `folder` is a checkout of Chat itself.
 fn is_own_repo(folder: &Path) -> bool {
-    let Ok(out) = Command::new("git").arg("-C").arg(folder).args(["remote", "get-url", "origin"]).output() else { return false };
+    let Ok(out) = Command::new("git").arg("-C").arg(folder).args(["remote", "-v"]).output() else { return false };
     if !out.status.success() {
         return false;
     }
-    let url = String::from_utf8_lossy(&out.stdout);
-    let url = url.trim().trim_end_matches('/');
-    let url = url.strip_suffix(".git").unwrap_or(url);
-    ORIGINS.iter().any(|o| url.ends_with(o)) && folder.join("scripts/install-app.sh").is_file()
+    // Any remote counts, so a fork (or `upstream` beside it) is still Chat.
+    let remotes = String::from_utf8_lossy(&out.stdout);
+    let is_chat = remotes.lines().filter_map(|l| l.split_whitespace().nth(1)).any(|url| {
+        let url = url.trim_end_matches('/');
+        let url = url.strip_suffix(".git").unwrap_or(url);
+        ORIGINS.iter().any(|o| url.ends_with(o)) || url.ends_with("/chat") && folder.join("Cargo.toml").is_file()
+    });
+    is_chat && folder.join("scripts/install-app.sh").is_file()
 }
 
 /// Where the install script puts the app, as it decides it.
+#[cfg(target_os = "macos")]
 fn installed_app() -> PathBuf {
     std::env::var_os("CHAT_INSTALL_DIR").map_or_else(|| PathBuf::from("/Applications"), PathBuf::from).join("Chat.app")
 }
+
+/// Where the install script puts the binary on Linux, as it decides it.
+#[cfg(not(target_os = "macos"))]
+fn installed_app() -> PathBuf {
+    let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
+    std::env::var_os("CHAT_INSTALL_DIR").map(PathBuf::from).or_else(|| data.map(|d| d.join("chat"))).unwrap_or_default().join("chat")
+}
+
+/// The command that opens the installed build, run once this one has gone.
+#[cfg(target_os = "macos")]
+const OPEN: &str = "open";
+#[cfg(not(target_os = "macos"))]
+const OPEN: &str = "setsid";
 
 /// The commit this build was made from, if it was made in a Git checkout.
 const BUILT_FROM: &str = env!("CHAT_COMMIT");
@@ -195,10 +213,11 @@ impl Workspace {
         }
         self.save_all_edits(cx);
         // Open the new build once this one has gone.
-        let script = "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; open \"$2\"";
+        let script = "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; $3 \"$2\"";
         let reopen = Command::new("sh")
             .args(["-c", script, "sh", &std::process::id().to_string()])
             .arg(installed_app())
+            .arg(OPEN)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
