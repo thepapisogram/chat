@@ -201,6 +201,7 @@ fn open_main_window(cx: &mut App) -> WeakEntity<Workspace> {
                 titlebar: Some(TitleBar::title_bar_options()),
                 // Draw our own title bar on Linux rather than get a second one from the window manager.
                 window_decorations: if cfg!(target_os = "linux") { Some(gpui::WindowDecorations::Client) } else { None },
+                app_id: Some("chat".into()),
                 window_min_size: Some(size(px(980.), px(600.))),
                 ..Default::default()
             },
