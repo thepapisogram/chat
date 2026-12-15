@@ -92,6 +92,16 @@ fn progress(line: &str) -> Option<u8> {
     (total > 0).then(|| (done * 100 / total).min(100) as u8)
 }
 
+/// Whether the checkout differs from this build: a commit it wasn't made
+/// from, or edits to tracked files. A build made outside Git can't be compared, so it's rebuilt.
+fn needs_build(repo: &Path) -> bool {
+    if BUILT_FROM.is_empty() || update_in(repo).new > 0 {
+        return true;
+    }
+    let status = Command::new("git").arg("-C").arg(repo).args(["status", "--porcelain", "--untracked-files=no"]).output();
+    status.map_or(true, |o| !o.status.success() || !o.stdout.is_empty())
+}
+
 /// The script's output, cut to its last lines: errors come at the end.
 fn tail(text: &str, lines: usize) -> String {
     let all: Vec<&str> = text.trim_end().lines().collect();
@@ -192,6 +202,15 @@ impl Workspace {
             let built = cx
                 .background_executor()
                 .spawn(async move {
+                    // Bring in what the remote has, when that can't clash with local work,
+                    // then build only if the checkout has moved past this build.
+                    let _ = git::fetch_quietly(&repo);
+                    if count(&repo, "HEAD..@{u}").unwrap_or(0) > 0 {
+                        let _ = Command::new("git").arg("-C").arg(&repo).args(["pull", "--ff-only", "--quiet"]).stdin(Stdio::null()).output();
+                    }
+                    if !needs_build(&repo) {
+                        return Ok(false);
+                    }
                     let mut cmd = Command::new(repo.join("scripts/install-app.sh"));
                     cmd.current_dir(&repo).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
                     // Cargo draws its progress bar only on a terminal: ask for it anyway.
@@ -235,14 +254,22 @@ impl Workspace {
                     }
                     let status = child.wait().map_err(|e| e.to_string())?;
                     let stdout = log.join().unwrap_or_default();
-                    if status.success() { Ok(()) } else { Err(tail(&format!("{stdout}{errors}"), 6)) }
+                    if status.success() { Ok(true) } else { Err(tail(&format!("{stdout}{errors}"), 6)) }
                 })
                 .await;
             let _ = this.update(cx, |s, cx| {
                 s.installing = false;
                 cx.notify();
-                if let Err(e) = built {
-                    s.show_toast("Couldn't install Chat", Some(e.into()), None, cx);
+                let built = match built {
+                    Ok(built) => built,
+                    Err(e) => {
+                        s.show_toast("Couldn't install Chat", Some(e.into()), None, cx);
+                        return;
+                    }
+                };
+                if !built {
+                    s.show_toast("Chat is up to date", Some("Nothing has changed since this build.".into()), None, cx);
+                    s.check_for_update(cx);
                     return;
                 }
                 // Restarting would cut short the turns still running: wait for the last one.
