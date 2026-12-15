@@ -679,6 +679,39 @@ impl Thread {
         self.turn_start = self.blocks.len();
     }
 
+    /// Take back the last message the person sent, and everything after it, so
+    /// it can be edited and sent again. The agent's session still holds the
+    /// turns being dropped and can't forget them, so it starts a fresh one and
+    /// is sent a digest of what stays. Returns the message's text; `None` while
+    /// a turn runs or when the person has said nothing.
+    pub fn rewind_last_prompt(&mut self, agent: &str) -> Option<String> {
+        if self.is_active() || !self.queued.is_empty() {
+            return None;
+        }
+        let at = self.blocks.iter().rposition(|b| matches!(b, Block::User(m) if matches!(m.from, Sender::Person)))?;
+        let Block::User(message) = &self.blocks[at] else { return None };
+        let text = message.text.to_string();
+        let picks = self.current_picks();
+        self.blocks.truncate(at);
+        if self.blocks.is_empty() {
+            self.session_id = None;
+            self.settings.clear();
+            self.defaults.clear();
+            self.commands.clear();
+            self.picks = picks;
+            self.usage = None;
+            self.cost = None;
+            self.problem = None;
+            if self.state == ThreadState::Failed {
+                self.state = ThreadState::Idle;
+            }
+            self.turn_start = 0;
+        } else {
+            self.hand_off(self.agent, agent, agent, picks);
+        }
+        Some(text)
+    }
+
     /// The digest of the latest handoff, while nothing has been said since.
     fn pending_brief(&self) -> Option<&str> {
         for block in self.blocks.iter().rev() {
@@ -1448,6 +1481,30 @@ mod tests {
         t.apply(Event::TurnEnded(Ok(Stop::Finished)));
         t.submit("thanks", "thanks".into(), false);
         assert_eq!(prompts(&mut rx), ["thanks"], "the brief goes once");
+    }
+
+    #[test]
+    fn taking_back_the_last_prompt_drops_it_and_what_followed_and_starts_a_fresh_session() {
+        let mut t = Thread::new(1, 0);
+        t.prompt("first", "first".into());
+        t.apply(Event::Text("one".into()));
+        t.apply(Event::TurnEnded(Ok(Stop::Finished)));
+        t.prompt("second", "second".into());
+        // Not while a turn runs.
+        assert_eq!(t.rewind_last_prompt("Claude Code"), None);
+        t.apply(Event::Text("two".into()));
+        t.apply(Event::TurnEnded(Ok(Stop::Finished)));
+        t.session_id = Some("old".into());
+        assert_eq!(t.rewind_last_prompt("Claude Code").as_deref(), Some("second"));
+        assert!(t.session_id.is_none());
+        assert!(!t.blocks.iter().any(|b| matches!(b, Block::User(m) if m.text == "second")));
+        assert!(matches!(t.blocks.last(), Some(Block::Handoff { brief, .. }) if brief.contains("one") && !brief.contains("two")));
+        // The only message: the thread is blank again.
+        let mut only = Thread::new(2, 0);
+        only.prompt("only", "only".into());
+        only.apply(Event::TurnEnded(Ok(Stop::Finished)));
+        assert_eq!(only.rewind_last_prompt("Claude Code").as_deref(), Some("only"));
+        assert!(only.blocks.is_empty());
     }
 
     #[test]

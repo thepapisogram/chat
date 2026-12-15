@@ -319,7 +319,7 @@ fn image_line(line: &str) -> Option<std::path::PathBuf> {
 impl Workspace {
     /// What you sent, rendered as Markdown with mentions as chips, as it looked when typed.
     #[allow(clippy::too_many_arguments)]
-    fn user_block(&self, colors: Palette, thread: usize, block: usize, message: &crate::model::Message, now: chrono::DateTime<chrono::Local>, on_link: &md::OnLink, cx: &mut Context<Self>) -> Div {
+    fn user_block(&self, colors: Palette, thread: usize, block: usize, message: &crate::model::Message, editable: bool, now: chrono::DateTime<chrono::Local>, on_link: &md::OnLink, cx: &mut Context<Self>) -> Div {
         let bubble = div()
             .px_3()
             .py(px(9.))
@@ -342,7 +342,28 @@ impl Workspace {
             .gap_1()
             .when_some(self.sender_row(colors, thread, block, &message.from, cx), |s, from| s.child(from))
             .child(bubble)
-            .when_some(message.at, |s, at| s.child(meta(colors, clock(at, now)).px_1()))
+            .child(
+                row()
+                    .gap(px(8.))
+                    .items_center()
+                    .when_some(message.at, |s, at| s.child(meta(colors, clock(at, now)).px_1()))
+                    .when(editable, |s| {
+                        s.child(
+                            div()
+                                .id(SharedString::from(format!("edit-prompt-{thread}-{block}")))
+                                .debug_selector(|| "edit-prompt".into())
+                                .px(px(5.))
+                                .rounded(px(4.))
+                                .text_size(px(crate::theme::scaled_ui(12.)))
+                                .text_color(rgb(colors.quiet))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgb(colors.hover)).text_color(rgb(colors.text)))
+                                .tooltip(|window, cx| Tooltip::new("Take this back, edit it and send it again").build(window, cx))
+                                .on_click(cx.listener(|s, _, window, cx| s.edit_last_prompt(window, cx)))
+                                .child("Edit"),
+                        )
+                    }),
+            )
     }
 
     /// Who sent a message the person didn't: another thread, with a way back
@@ -1210,7 +1231,12 @@ impl Workspace {
             Row::Block(i) => i,
         };
         match &blocks[i] {
-            Block::User(message) => self.user_block(colors, scope, i, message, now, on_link, cx),
+            Block::User(message) => {
+                // Only the person's latest message, and only while the thread is quiet, can be taken back.
+                let editable = self.current_thread().is_some_and(|t| t.id == scope && !t.is_active() && t.queued.is_empty())
+                    && blocks.iter().rposition(|b| matches!(b, Block::User(m) if matches!(m.from, crate::model::Sender::Person))) == Some(i);
+                self.user_block(colors, scope, i, message, editable, now, on_link, cx)
+            }
             Block::TurnEnded { at, worked_ms } => {
                 row().h(px(22.)).child(meta(colors, format!("Worked for {} · {}", duration(*worked_ms), clock(*at, now))))
             }

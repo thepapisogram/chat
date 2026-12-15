@@ -1598,6 +1598,7 @@ impl Workspace {
         }
         let was_busy = thread.state.busy();
         let was_waiting = thread.state == ThreadState::Waiting;
+        let blocks_before = thread.blocks.len();
         if current && matches!(event, Event::Ask { .. }) {
             self.focus_ask = true;
         }
@@ -1628,6 +1629,11 @@ impl Workspace {
             }
         }
         thread.apply(event);
+        // An agent that turns out not to be signed in gets its sign-in started for the person.
+        let sign_in = thread.blocks.iter().skip(blocks_before).find_map(|b| match b {
+            Block::SignIn { command: Some(command), .. } => Some(command.clone()),
+            _ => None,
+        });
         // Kept so the thread can be ranked while its session is stopped.
         if let Some(mode) = thread.settings.iter().find(|s| s.role == agent::Role::Mode) {
             thread.last_mode = Some(mode.current.clone());
@@ -1666,6 +1672,9 @@ impl Workspace {
         }
         if turn_over {
             self.on_turn_end(id, cx);
+        }
+        if let Some(command) = sign_in.filter(|_| current) {
+            self.start_sign_in(&command, cx);
         }
         if needs_person {
             self.on_needs_person(id);
@@ -1975,6 +1984,30 @@ impl Workspace {
         self.reveal_line(&path, first, cx);
         self.flash = Some(Flash { path, rows: first..=last, at: std::time::Instant::now() });
         cx.notify();
+    }
+    /// Take back the current thread's last message and what came after it: the
+    /// message goes into the composer to edit, and sending it runs from there.
+    fn edit_last_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (project, index) = (self.project, self.thread);
+        let Some(name) = self.current_thread().and_then(|t| self.settings.agents.get(t.agent)).map(|a| a.name.clone()) else { return };
+        let Some(text) = self.current_thread_mut().and_then(|t| t.rewind_last_prompt(&name)) else { return };
+        // The old session still holds the dropped turns; the next message opens a fresh one.
+        self.connect(project, index, cx);
+        self.composer.update(cx, |c, cx| {
+            c.set_value(&text, window, cx);
+            c.focus(window, cx);
+        });
+        self.follow = true;
+        self.save_soon(cx);
+        cx.notify();
+    }
+    /// Open the project's terminal and type the agent's sign-in command into it.
+    fn start_sign_in(&mut self, command: &str, cx: &mut Context<Self>) {
+        let cwd = self.current_project().roots().into_iter().next().unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into())));
+        self.open(TabKind::Terminal(cwd.clone()), cx);
+        if let Some(Ok(terminal)) = self.terminals.get(&cwd) {
+            terminal.update(cx, |t, cx| t.type_text(&format!("{command}\n"), cx));
+        }
     }
     fn focus_terminal(&self, cx: &mut Context<Self>) {
         if let TabKind::Terminal(cwd) = &self.tabs[self.active].kind
@@ -2606,7 +2639,7 @@ impl Render for Workspace {
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, window, cx| {
                 let key = e.keystroke.key.as_str();
                 // ⌘ C copies the transcript's selection once a click there took focus from the composer.
-                if key == "c" && e.keystroke.modifiers.platform && s.focus.is_focused(window) {
+                if key == "c" && e.keystroke.modifiers.secondary() && s.focus.is_focused(window) {
                     // What's selected in a hover card comes first: it was selected last.
                     let card = s.servers.card_selection.borrow().text().filter(|_| s.servers.hover.is_some());
                     if let Some(text) = card.or_else(|| s.code_text_selected()).or_else(|| s.selection.borrow().text()) {

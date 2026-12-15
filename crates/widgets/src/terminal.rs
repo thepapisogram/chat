@@ -263,7 +263,7 @@ impl TerminalView {
         self.find.as_ref().filter(|f| f.open).map(|f| (f.current, f.matches.len()))
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    /// Type `text` into the shell as if it had been keyed in.
     pub fn type_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.input(text.as_bytes().to_vec(), cx);
     }
