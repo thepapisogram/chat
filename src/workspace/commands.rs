@@ -2,9 +2,13 @@
 use super::{ui::*, *};
 use gpui_component::input::{Enter, Escape, IndentInline, InputEvent, MoveDown, MoveUp};
 
-fn command_prefix(text: &str, cursor: usize) -> Option<&str> {
-    let prefix = text.get(..cursor)?.strip_prefix('/')?;
-    (!prefix.chars().any(char::is_whitespace)).then_some(prefix)
+/// The slash command being typed at the cursor, anywhere in the draft: where
+/// its `/` is and what follows it so far.
+fn command_prefix(text: &str, cursor: usize) -> Option<(usize, &str)> {
+    let before = text.get(..cursor)?;
+    let start = before.rfind(char::is_whitespace).map_or(0, |i| i + before[i..].chars().next().map_or(1, char::len_utf8));
+    let prefix = before[start..].strip_prefix('/')?;
+    Some((start, prefix))
 }
 
 impl Workspace {
@@ -29,7 +33,7 @@ impl Workspace {
         {
             return vec![];
         }
-        let Some(prefix) = command_prefix(input.value(), input.cursor()) else {
+        let Some((_, prefix)) = command_prefix(input.value(), input.cursor()) else {
             return vec![];
         };
         let prefix = prefix.to_lowercase();
@@ -46,14 +50,17 @@ impl Workspace {
     fn fill_command(&self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.composer.update(cx, |input, cx| {
             let draft = input.value().to_string();
-            let end = draft.find(char::is_whitespace).unwrap_or(draft.len());
+            // The command at the cursor: from its `/` to the end of that word.
+            let cursor = input.cursor();
+            let start = command_prefix(&draft, cursor).map_or(0, |(start, _)| start);
+            let end = draft[cursor..].find(char::is_whitespace).map_or(draft.len(), |i| cursor + i);
             // Include the separator in the edit so the cursor lands where arguments begin.
             let separator = draft[end..].chars().next();
             let (end, separator) = match separator {
                 Some(c) => (end + c.len_utf8(), c),
                 None => (end, ' '),
             };
-            input.replace(0..end, super::composer::Draft::plain(&format!("/{name}{separator}")), cx);
+            input.replace(start..end, super::composer::Draft::plain(&format!("/{name}{separator}")), cx);
             input.focus(window, cx);
         });
     }
@@ -201,9 +208,11 @@ mod tests {
 
     #[test]
     fn command_prefix_checks_the_start_and_cursor() {
-        assert_eq!(command_prefix("/", 1), Some(""));
-        assert_eq!(command_prefix("/compact argument", 3), Some("co"));
-        assert_eq!(command_prefix("hello /co", 9), None);
+        assert_eq!(command_prefix("/", 1), Some((0, "")));
+        assert_eq!(command_prefix("/compact argument", 3), Some((0, "co")));
+        assert_eq!(command_prefix("hello /co", 9), Some((6, "co")));
+        assert_eq!(command_prefix("/a /b", 5), Some((3, "b")));
+        assert_eq!(command_prefix("hello co", 8), None);
         assert_eq!(command_prefix("/compact argument", 17), None);
     }
 }

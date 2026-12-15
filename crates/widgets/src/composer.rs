@@ -1009,11 +1009,16 @@ impl Element for ComposerElement {
 
             let sel = c.doc.selection();
             let marked = c.doc.marked.clone();
-            // A known slash command leading the draft, `/` included.
-            let command = text.strip_prefix('/').and_then(|rest| {
-                let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-                c.commands.iter().any(|n| n == &rest[..end]).then_some(0..end + 1)
-            });
+            // Each known slash command, wherever it starts a word, `/` included.
+            let mut command: Vec<Range<usize>> = Vec::new();
+            let mut at = 0;
+            for word in text.split_inclusive(char::is_whitespace) {
+                let name = word.trim_end_matches(char::is_whitespace);
+                if name.strip_prefix('/').is_some_and(|n| c.commands.iter().any(|known| known == n)) {
+                    command.push(at..at + name.len());
+                }
+                at += word.len();
+            }
             let visible = |row: usize| {
                 let top = l.line_height * row as f32 - c.scroll;
                 top + l.line_height >= px(0.) && top <= bounds.size.height
@@ -1050,7 +1055,7 @@ impl Element for ComposerElement {
                             let clip = |r: Range<usize>| r.start.clamp(f.range.start, f.range.end)..r.end.clamp(f.range.start, f.range.end);
                             // Text being composed is underlined; a known command is pink.
                             let marked = marked.clone().map(clip).filter(|m| !m.is_empty());
-                            let command = command.clone().map(clip).filter(|m| !m.is_empty());
+                            let command: Vec<Range<usize>> = command.iter().cloned().map(clip).filter(|m| !m.is_empty()).collect();
                             let mut cuts = vec![f.range.start, f.range.end];
                             for r in marked.iter().chain(command.iter()) {
                                 cuts.extend([r.start, r.end]);
@@ -1065,7 +1070,7 @@ impl Element for ComposerElement {
                                     let within = |r: &Option<Range<usize>>| r.as_ref().is_some_and(|r| r.start <= w[0] && w[1] <= r.end);
                                     TextRun {
                                         len: w[1] - w[0],
-                                        color: if within(&command) { pink } else { style.color },
+                                        color: if command.iter().any(|r| r.start <= w[0] && w[1] <= r.end) { pink } else { style.color },
                                         underline: if within(&marked) { underline } else { None },
                                         ..base.clone()
                                     }
