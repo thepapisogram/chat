@@ -1056,6 +1056,13 @@ pub(super) fn reclaim_keys(window: &Window) {
 #[cfg(not(target_os = "macos"))]
 pub(super) fn reclaim_keys(_: &Window) {}
 
+/// Elsewhere WebKitGTK offers no snapshot through wry: report none taken.
+#[cfg(not(target_os = "macos"))]
+fn snapshot(_: &wry::WebView, _: Option<Rect>, _: Option<f64>, done: impl FnOnce(Option<Vec<u8>>) + 'static) {
+    done(None)
+}
+
+#[cfg(target_os = "macos")]
 fn snapshot(webview: &wry::WebView, rect: Option<Rect>, width: Option<f64>, done: impl FnOnce(Option<Vec<u8>>) + 'static) {
     use objc2_app_kit::NSImage;
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};

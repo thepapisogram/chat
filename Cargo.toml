@@ -111,3 +111,5 @@ strip = true
 # rows). Patched from 0.5.0; see vendor/gpui-component/PATCHES.md.
 [patch.crates-io]
 gpui-component = { path = "vendor/gpui-component" }
+# Builds on Linux with current libc. See vendor/xattr/PATCHES.md.
+xattr = { path = "vendor/xattr" }
