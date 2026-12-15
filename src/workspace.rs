@@ -396,6 +396,8 @@ pub struct Workspace {
     update: self_update::Update,
     update_checking: bool,
     installing: bool,
+    /// How far the running build has got, 0–100, once Cargo has said.
+    install_percent: Option<u8>,
     restart_pending: bool,
     prefs_open: bool,
     prefs_window: Option<AnyWindowHandle>,
@@ -752,6 +754,7 @@ impl Workspace {
             update: Default::default(),
             update_checking: false,
             installing: false,
+            install_percent: None,
             restart_pending: false,
             prefs_open: false,
             prefs_window: None,

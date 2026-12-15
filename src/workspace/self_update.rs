@@ -4,6 +4,10 @@ use super::*;
 use crate::git;
 use gpui_component::IconName;
 use std::process::{Command, Stdio};
+use std::sync::{Arc, atomic::{AtomicU8, Ordering}};
+
+/// The build hasn't said how far it has got.
+const NO_PROGRESS: u8 = u8::MAX;
 
 /// Chat's own repository, as its `origin` remote names it (SSH or HTTPS).
 const ORIGINS: &[&str] = &["github.com:blackmann/chat", "github.com/blackmann/chat"];
@@ -78,6 +82,16 @@ fn update_in(repo: &Path) -> Update {
     Update { new, upstream }
 }
 
+/// The share of the build done, from the `Building [===>  ] 123/456` line Cargo
+/// draws. It counts compile units, not time, so it's an estimate.
+fn progress(line: &str) -> Option<u8> {
+    let (_, rest) = line.split_once("] ")?;
+    let (done, rest) = rest.split_once('/')?;
+    let total: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    let (done, total) = (done.trim().parse::<u64>().ok()?, total.parse::<u64>().ok()?);
+    (total > 0).then(|| (done * 100 / total).min(100) as u8)
+}
+
 /// The script's output, cut to its last lines: errors come at the end.
 fn tail(text: &str, lines: usize) -> String {
     let all: Vec<&str> = text.trim_end().lines().collect();
@@ -146,25 +160,82 @@ impl Workspace {
             return self.restart(cx);
         }
         self.installing = true;
+        self.install_percent = None;
         cx.notify();
+        let percent = Arc::new(AtomicU8::new(NO_PROGRESS));
+        let seen = percent.clone();
+        cx.spawn({
+            let percent = percent.clone();
+            async move |this, cx| {
+                // Show the build's progress while it runs.
+                loop {
+                    cx.background_executor().timer(Duration::from_millis(500)).await;
+                    let now = percent.load(Ordering::Relaxed);
+                    if this.update(cx, |s, cx| {
+                        if !s.installing {
+                            return false;
+                        }
+                        let now = (now != NO_PROGRESS).then_some(now);
+                        if s.install_percent != now {
+                            s.install_percent = now;
+                            cx.notify();
+                        }
+                        true
+                    }).unwrap_or(false) == false {
+                        break;
+                    }
+                }
+            }
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             let built = cx
                 .background_executor()
                 .spawn(async move {
                     let mut cmd = Command::new(repo.join("scripts/install-app.sh"));
-                    cmd.current_dir(&repo).stdin(Stdio::null());
+                    cmd.current_dir(&repo).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+                    // Cargo draws its progress bar only on a terminal: ask for it anyway.
+                    cmd.env("CARGO_TERM_PROGRESS_WHEN", "always").env("CARGO_TERM_PROGRESS_WIDTH", "80");
                     // cargo lives on the shell's PATH, not the bare one an app from the Dock starts with.
                     if let Some(path) = crate::agent::shell_path() {
                         cmd.env("PATH", path);
                     }
-                    match cmd.output() {
-                        Ok(out) if out.status.success() => Ok(()),
-                        Ok(out) => {
-                            let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-                            Err(tail(&text, 6))
+                    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+                    let out = child.stdout.take();
+                    let log = std::thread::spawn(move || {
+                        let mut text = String::new();
+                        if let Some(mut out) = out {
+                            let _ = std::io::Read::read_to_string(&mut out, &mut text);
                         }
-                        Err(e) => Err(e.to_string()),
+                        text
+                    });
+                    // The bar redraws its line with \r: read in lines split on either.
+                    let mut errors = String::new();
+                    if let Some(mut err) = child.stderr.take() {
+                        let (mut buf, mut line) = ([0u8; 4096], Vec::new());
+                        while let Ok(n) = std::io::Read::read(&mut err, &mut buf) {
+                            if n == 0 {
+                                break;
+                            }
+                            for &b in &buf[..n] {
+                                if b == b'\r' || b == b'\n' {
+                                    let text = String::from_utf8_lossy(&line).into_owned();
+                                    if let Some(p) = progress(&text) {
+                                        seen.store(p, Ordering::Relaxed);
+                                    } else if !text.trim().is_empty() {
+                                        errors.push_str(&text);
+                                        errors.push('\n');
+                                    }
+                                    line.clear();
+                                } else {
+                                    line.push(b);
+                                }
+                            }
+                        }
                     }
+                    let status = child.wait().map_err(|e| e.to_string())?;
+                    let stdout = log.join().unwrap_or_default();
+                    if status.success() { Ok(()) } else { Err(tail(&format!("{stdout}{errors}"), 6)) }
                 })
                 .await;
             let _ = this.update(cx, |s, cx| {
@@ -239,9 +310,17 @@ impl Workspace {
         let cap = super::chrome::Cap::Top;
         if self.installing {
             // The loader turns while the build runs.
+            let tip = match self.install_percent {
+                Some(p) => format!("{p}% Building and installing…"),
+                None => "Building and installing…".to_string(),
+            };
             let button = div().with_animation("install-spin", Animation::new(Duration::from_secs(1)).repeat(), move |d, t| {
                 let glyph = gpui_component::Icon::new(IconName::LoaderCircle).rotate(percentage(t));
-                d.child(super::chrome::rail_button(colors, "install-restart", glyph, true, 0, Some("Building and installing…"), cap))
+                let tip = tip.clone();
+                d.child(
+                    super::chrome::rail_button(colors, "install-restart", glyph, true, 0, None, cap)
+                        .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx)),
+                )
             });
             return Some(button.into_any_element());
         }
@@ -268,7 +347,14 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::tail;
+    use super::{progress, tail};
+
+    #[test]
+    fn reads_cargos_progress_bar() {
+        assert_eq!(progress("    Building [=====>      ] 150/600: gpui, zed"), Some(25));
+        assert_eq!(progress("   Compiling gpui v0.2.2"), None);
+        assert_eq!(progress("    Building [==] 0/0"), None);
+    }
 
     #[test]
     fn keeps_the_last_lines() {
